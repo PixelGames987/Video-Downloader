@@ -380,12 +380,9 @@ export default {
   computed: {
     batchOverallPercent() {
       if (!this.batchData) return 0
-      const { total, completed, failed, videos } = this.batchData
+      const { total, completed, failed } = this.batchData
       if (!total) return 0
-      const finished = completed + failed
-      const currentVideo = (videos || []).find(v => v.status === 'downloading')
-      const partial = currentVideo ? (currentVideo.percentage || 0) / 100 : 0
-      return Math.min(100, Math.round(((finished + partial) / total) * 100))
+      return Math.min(100, Math.round(((completed + failed) / total) * 100))
     },
     batchTextUrlCount() {
       return this.batchUrlsText.split('\n').map(l => l.trim()).filter(l => l !== '').length
@@ -577,14 +574,18 @@ export default {
 
     startBatchMonitoring(batchId) {
       this.batchInterval = setInterval(async () => {
+        // If reset was called while this request was in-flight, discard the result
+        if (this.batchId !== batchId) return
         try {
           const response = await axios.get(`${this.apiBaseUrl}/api/batch-progress/${batchId}`)
+          if (this.batchId !== batchId) return
           this.batchData = response.data
           if (response.data.status === 'completed' || response.data.status === 'error') {
             clearInterval(this.batchInterval)
             this.batchInterval = null
           }
         } catch (err) {
+          if (this.batchId !== batchId) return
           clearInterval(this.batchInterval)
           this.batchInterval = null
           this.error = 'Batch progress monitoring failed'
