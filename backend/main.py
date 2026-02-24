@@ -270,117 +270,121 @@ def sanitize_filename(filename: str) -> str:
 
 async def extract_video_info(url: str) -> VideoInfo:
     """Extract video information without downloading"""
-    # Validate URL to prevent SSRF
     if not validate_url(url):
         raise HTTPException(status_code=400, detail="Invalid or restricted URL")
-        
+
     ydl_opts = {
         'quiet': True,
         'no_warnings': True,
         'extract_flat': False,
         'format': 'bestvideo[vcodec^=avc][height<=1080]+bestaudio/best[vcodec^=avc][height<=1080]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best',
     }
-    
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        try:
+
+    def _blocking():
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
-            
             if not info:
-                raise HTTPException(status_code=400, detail="Could not extract video information")
-            
-            return VideoInfo.from_info(info)
-        except yt_dlp.DownloadError as e:
-            error_msg = str(e)
-            if "403" in error_msg or "Forbidden" in error_msg:
-                raise HTTPException(status_code=400, detail="Access denied by the platform. This content may be restricted.")
-            elif "sigi state" in error_msg or "Unable to extract" in error_msg:
-                raise HTTPException(status_code=400, detail="Platform extraction failed. Try a different URL.")
-            else:
-                raise HTTPException(status_code=400, detail=f"Failed to extract video info: {error_msg}")
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Unexpected error during info extraction: {str(e)}")
+                raise RuntimeError("Could not extract video information")
+            return info
+
+    try:
+        info = await asyncio.to_thread(_blocking)
+        return VideoInfo.from_info(info)
+    except yt_dlp.DownloadError as e:
+        error_msg = str(e)
+        if "403" in error_msg or "Forbidden" in error_msg:
+            raise HTTPException(status_code=400, detail="Access denied by the platform. This content may be restricted.")
+        elif "sigi state" in error_msg or "Unable to extract" in error_msg:
+            raise HTTPException(status_code=400, detail="Platform extraction failed. Try a different URL.")
+        else:
+            raise HTTPException(status_code=400, detail=f"Failed to extract video info: {error_msg}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Unexpected error during info extraction: {str(e)}")
 
 async def download_video(url: str, file_id: str, extra_hook=None) -> tuple[Path, VideoInfo]:
     """Download video and return file path and info"""
-    # Validate URL to prevent SSRF
     if not validate_url(url):
         raise HTTPException(status_code=400, detail="Invalid or restricted URL")
-        
+
     cache_subdir = CACHE_DIR / file_id
     cache_subdir.mkdir(exist_ok=True)
-    
+
     ydl_opts = get_ydl_opts(cache_subdir)
     hooks = [ProgressHook(file_id)]
     if extra_hook is not None:
         hooks.append(extra_hook)
     ydl_opts['progress_hooks'] = hooks
-    
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        try:
-            # Extract info first
+
+    # Initialize progress before handing off to the thread
+    download_progress[file_id] = {'status': 'starting', 'percentage': 0}
+
+    def _blocking():
+        """Run yt-dlp entirely in a thread so the event loop stays free for progress polls."""
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
-            
             if not info:
-                raise HTTPException(status_code=400, detail="Could not extract video information for download")
-            
-            # Check file size
+                raise RuntimeError("Could not extract video information for download")
+
             filesize = info.get('filesize')
             if filesize and filesize > MAX_FILE_SIZE:
-                raise HTTPException(status_code=413, detail="File too large (max 1GB)")
-            
-            # Initialize progress
-            download_progress[file_id] = {'status': 'starting', 'percentage': 0}
-            
-            # Download the video
+                raise RuntimeError("__413__File too large (max 1GB)")
+
             ydl.download([url])
-            
-            # Find the downloaded file
-            downloaded_files = list(cache_subdir.glob('*'))
-            video_files = [f for f in downloaded_files if f.suffix.lower() in ['.mp4', '.webm', '.mkv', '.avi', '.mov', '.m4v']]
-            
-            if not video_files:
-                raise HTTPException(status_code=500, detail="Download completed but no video file found")
-            
-            video_file = video_files[0]
-            
-            # Create video info with proper type conversion
-            video_info = VideoInfo.from_info({
-                **info,
-                'filesize': video_file.stat().st_size  # Use actual file size
-            })
-            
-            # Save metadata
-            metadata_file = cache_subdir / 'metadata.json'
-            with open(metadata_file, 'w') as f:
-                json.dump({
-                    'title': video_info.title,
-                    'duration': video_info.duration,
-                    'thumbnail': video_info.thumbnail,
-                    'file_size': video_info.file_size,
-                    'download_time': datetime.now().isoformat(),
-                    'original_url': url
-                }, f)
-            
-            # Mark progress as complete
-            download_progress[file_id] = {'status': 'completed', 'percentage': 100}
-            
-            return video_file, video_info
-            
-        except yt_dlp.DownloadError as e:
-            download_progress[file_id] = {'status': 'error', 'error': str(e)}
-            error_msg = str(e)
-            if "403" in error_msg or "Forbidden" in error_msg:
-                raise HTTPException(status_code=400, detail="Access denied by the platform. This content may be restricted.")
-            elif "sigi state" in error_msg or "Unable to extract" in error_msg:
-                raise HTTPException(status_code=400, detail="Platform extraction failed. This platform may have updated their security.")
-            else:
-                raise HTTPException(status_code=400, detail=f"Download failed: {error_msg}")
-        except HTTPException:
-            download_progress[file_id] = {'status': 'error', 'error': 'HTTP Exception'}
-            raise
-        except Exception as e:
-            download_progress[file_id] = {'status': 'error', 'error': str(e)}
-            raise HTTPException(status_code=500, detail=f"Unexpected download error: {str(e)}")
+            return info
+
+    try:
+        info = await asyncio.to_thread(_blocking)
+
+        # Find the downloaded file
+        video_files = [f for f in cache_subdir.glob('*')
+                       if f.suffix.lower() in ['.mp4', '.webm', '.mkv', '.avi', '.mov', '.m4v']]
+
+        if not video_files:
+            raise HTTPException(status_code=500, detail="Download completed but no video file found")
+
+        video_file = video_files[0]
+
+        video_info = VideoInfo.from_info({
+            **info,
+            'filesize': video_file.stat().st_size
+        })
+
+        # Save metadata
+        metadata_file = cache_subdir / 'metadata.json'
+        with open(metadata_file, 'w') as f:
+            json.dump({
+                'title': video_info.title,
+                'duration': video_info.duration,
+                'thumbnail': video_info.thumbnail,
+                'file_size': video_info.file_size,
+                'download_time': datetime.now().isoformat(),
+                'original_url': url
+            }, f)
+
+        download_progress[file_id] = {'status': 'completed', 'percentage': 100}
+        return video_file, video_info
+
+    except yt_dlp.DownloadError as e:
+        download_progress[file_id] = {'status': 'error', 'error': str(e)}
+        error_msg = str(e)
+        if "403" in error_msg or "Forbidden" in error_msg:
+            raise HTTPException(status_code=400, detail="Access denied by the platform. This content may be restricted.")
+        elif "sigi state" in error_msg or "Unable to extract" in error_msg:
+            raise HTTPException(status_code=400, detail="Platform extraction failed. This platform may have updated their security.")
+        else:
+            raise HTTPException(status_code=400, detail=f"Download failed: {error_msg}")
+    except RuntimeError as e:
+        error_msg = str(e)
+        if error_msg.startswith("__413__"):
+            raise HTTPException(status_code=413, detail=error_msg[7:])
+        download_progress[file_id] = {'status': 'error', 'error': error_msg}
+        raise HTTPException(status_code=400, detail=error_msg)
+    except HTTPException:
+        download_progress[file_id] = {'status': 'error', 'error': 'HTTP Exception'}
+        raise
+    except Exception as e:
+        download_progress[file_id] = {'status': 'error', 'error': str(e)}
+        raise HTTPException(status_code=500, detail=f"Unexpected download error: {str(e)}")
 
 @app.get("/")
 async def serve_frontend():
