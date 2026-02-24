@@ -7,6 +7,9 @@ import hashlib
 import json
 import logging
 import re
+import uuid
+import zipfile
+import ipaddress
 from pathlib import Path
 from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
@@ -77,6 +80,7 @@ if STATIC_DIR.exists():
 
 # Store download progress globally (in production, use Redis or database)
 download_progress = {}
+batch_progress = {}
 
 class ProgressHook:
     def __init__(self, file_id: str):
@@ -104,6 +108,28 @@ class ProgressHook:
                 'percentage': 100,
                 'filename': d.get('filename', '')
             }
+
+class BatchProgressHook:
+    """Progress hook that mirrors per-video percentage into the batch_progress dict"""
+    def __init__(self, batch_id: str, video_index: int):
+        self.batch_id = batch_id
+        self.video_index = video_index
+
+    def __call__(self, d):
+        if self.batch_id not in batch_progress:
+            return
+        videos = batch_progress[self.batch_id].get('videos', [])
+        if self.video_index >= len(videos):
+            return
+        video = videos[self.video_index]
+        if d['status'] == 'downloading':
+            downloaded = d.get('downloaded_bytes', 0)
+            total = d.get('total_bytes') or d.get('total_bytes_estimate', 0)
+            video['percentage'] = (downloaded / total * 100) if total > 0 else 0
+            video['speed'] = d.get('speed', 0)
+            video['eta'] = d.get('eta', 0)
+        elif d['status'] == 'finished':
+            video['percentage'] = 100
 
 class DownloadRequest(BaseModel):
     url: HttpUrl
@@ -134,6 +160,9 @@ class DownloadResponse(BaseModel):
     message: str
     file_id: Optional[str] = None
     info: Optional[VideoInfo] = None
+
+class BatchDownloadRequest(BaseModel):
+    urls: list
 
 def get_cache_size() -> int:
     """Calculate total size of cache directory"""
@@ -197,16 +226,47 @@ def validate_url(url: str) -> bool:
             
         # Block private/local networks
         if parsed.hostname:
-            # Block localhost and private IPs
-            if (parsed.hostname in ['localhost', '127.0.0.1', '::1'] or
-                parsed.hostname.startswith('192.168.') or
-                parsed.hostname.startswith('10.') or
-                parsed.hostname.startswith('172.')):
+            hostname = parsed.hostname.lower()
+            # Block localhost
+            if hostname in ['localhost', '0.0.0.0']:
                 return False
+            # Try to parse as IP address for comprehensive private range checking
+            try:
+                ip = ipaddress.ip_address(hostname)
+                if (ip.is_private or ip.is_loopback or ip.is_link_local or
+                        ip.is_reserved or ip.is_unspecified or ip.is_multicast):
+                    return False
+            except ValueError:
+                # Not an IP address, it's a hostname - allow valid hostnames
+                pass
                 
         return True
-    except:
+    except Exception:
         return False
+
+def validate_file_id(file_id: str) -> str:
+    """Validate that a file_id is a safe MD5 hex string to prevent path traversal"""
+    if not re.match(r'^[a-f0-9]{32}$', file_id):
+        raise HTTPException(status_code=400, detail="Invalid file ID format")
+    return file_id
+
+def validate_batch_id(batch_id: str) -> str:
+    """Validate that a batch_id is a safe UUID string to prevent path traversal"""
+    if not re.match(r'^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$', batch_id):
+        raise HTTPException(status_code=400, detail="Invalid batch ID format")
+    return batch_id
+
+def sanitize_filename(filename: str) -> str:
+    """Sanitize filename to prevent path traversal and shell injection in zip archives"""
+    # Strip any directory components
+    name = Path(filename).name
+    # Replace any character that isn't alphanumeric, space, dash, underscore, or dot
+    name = re.sub(r'[^\w\s\-_\.]', '_', name)
+    # Prevent hidden files
+    name = name.lstrip('.')
+    # Limit length
+    name = name[:200]
+    return name or 'video'
 
 async def extract_video_info(url: str) -> VideoInfo:
     """Extract video information without downloading"""
@@ -240,7 +300,7 @@ async def extract_video_info(url: str) -> VideoInfo:
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Unexpected error during info extraction: {str(e)}")
 
-async def download_video(url: str, file_id: str) -> tuple[Path, VideoInfo]:
+async def download_video(url: str, file_id: str, extra_hook=None) -> tuple[Path, VideoInfo]:
     """Download video and return file path and info"""
     # Validate URL to prevent SSRF
     if not validate_url(url):
@@ -250,7 +310,10 @@ async def download_video(url: str, file_id: str) -> tuple[Path, VideoInfo]:
     cache_subdir.mkdir(exist_ok=True)
     
     ydl_opts = get_ydl_opts(cache_subdir)
-    ydl_opts['progress_hooks'] = [ProgressHook(file_id)]
+    hooks = [ProgressHook(file_id)]
+    if extra_hook is not None:
+        hooks.append(extra_hook)
+    ydl_opts['progress_hooks'] = hooks
     
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         try:
@@ -429,18 +492,20 @@ async def download_video_task(url: str, file_id: str):
 @app.get("/api/progress/{file_id}")
 async def get_download_progress(file_id: str):
     """Get download progress for a file ID"""
-    if file_id not in download_progress:
+    safe_id = validate_file_id(file_id)
+    if safe_id not in download_progress:
         raise HTTPException(status_code=404, detail="Download not found")
     
-    return download_progress[file_id]
+    return download_progress[safe_id]
 
 @app.get("/api/result/{file_id}")
 async def get_download_result(file_id: str):
     """Get download result including video info"""
-    if file_id not in download_progress:
+    safe_id = validate_file_id(file_id)
+    if safe_id not in download_progress:
         raise HTTPException(status_code=404, detail="Download not found")
     
-    progress = download_progress[file_id]
+    progress = download_progress[safe_id]
     
     if progress['status'] == 'completed' and 'info' in progress:
         return DownloadResponse(
@@ -457,7 +522,8 @@ async def get_download_result(file_id: str):
 @app.get("/api/file/{file_id}")
 async def serve_video(file_id: str):
     """Serve downloaded video file"""
-    cache_subdir = CACHE_DIR / file_id
+    safe_id = validate_file_id(file_id)
+    cache_subdir = CACHE_DIR / safe_id
     
     if not cache_subdir.exists():
         raise HTTPException(status_code=404, detail="File not found")
@@ -479,7 +545,8 @@ async def serve_video(file_id: str):
 @app.get("/api/thumbnail/{file_id}")
 async def serve_thumbnail(file_id: str):
     """Serve video thumbnail if available"""
-    cache_subdir = CACHE_DIR / file_id
+    safe_id = validate_file_id(file_id)
+    cache_subdir = CACHE_DIR / safe_id
     metadata_file = cache_subdir / 'metadata.json'
     
     if not metadata_file.exists():
@@ -497,7 +564,8 @@ async def serve_thumbnail(file_id: str):
 @app.delete("/api/file/{file_id}")
 async def delete_video(file_id: str):
     """Delete cached video file"""
-    cache_subdir = CACHE_DIR / file_id
+    safe_id = validate_file_id(file_id)
+    cache_subdir = CACHE_DIR / safe_id
     
     if not cache_subdir.exists():
         raise HTTPException(status_code=404, detail="File not found")
@@ -509,6 +577,165 @@ async def delete_video(file_id: str):
     cache_subdir.rmdir()
     
     return {"message": "File deleted successfully"}
+
+@app.post("/api/batch-download")
+@limiter.limit("3/minute")
+async def batch_download_endpoint(request: Request, batch_req: BatchDownloadRequest, background_tasks: BackgroundTasks):
+    """Start downloading multiple videos; returns a batch_id to track progress"""
+    raw_urls = batch_req.urls
+    if not raw_urls:
+        raise HTTPException(status_code=400, detail="At least one URL is required")
+    if len(raw_urls) > 20:
+        raise HTTPException(status_code=400, detail="Maximum 20 URLs allowed at once")
+
+    # Coerce to strings and validate each URL
+    urls: list[str] = []
+    for raw in raw_urls:
+        url = str(raw).strip()
+        if not url:
+            continue
+        if not validate_url(url):
+            raise HTTPException(status_code=400, detail=f"Invalid or restricted URL: {url}")
+        urls.append(url)
+
+    if not urls:
+        raise HTTPException(status_code=400, detail="No valid URLs provided")
+
+    batch_id = str(uuid.uuid4())
+    batch_progress[batch_id] = {
+        'status': 'starting',
+        'total': len(urls),
+        'completed': 0,
+        'failed': 0,
+        'zip_ready': False,
+        'videos': [
+            {
+                'url': url,
+                'file_id': get_file_hash(url),
+                'status': 'pending',
+                'percentage': 0,
+                'title': None,
+                'error': None,
+            }
+            for url in urls
+        ]
+    }
+
+    background_tasks.add_task(batch_download_task, urls, batch_id)
+    return {'status': 'success', 'batch_id': batch_id, 'total': len(urls)}
+
+
+async def batch_download_task(urls: list[str], batch_id: str):
+    """Background task: download each video sequentially, then pack into a zip"""
+    cache_batch_dir = CACHE_DIR / f"batch_{batch_id}"
+    cache_batch_dir.mkdir(exist_ok=True)
+
+    batch_progress[batch_id]['status'] = 'downloading'
+
+    for i, url in enumerate(urls):
+        file_id = get_file_hash(url)
+        videos_list = batch_progress[batch_id]['videos']
+        videos_list[i]['status'] = 'downloading'
+
+        try:
+            # Check cache first
+            cache_subdir = CACHE_DIR / file_id
+            if cache_subdir.exists():
+                video_files = [f for f in cache_subdir.glob('*')
+                               if f.suffix.lower() in ['.mp4', '.webm', '.mkv', '.avi', '.mov', '.m4v']]
+                if video_files:
+                    title = None
+                    metadata_file = cache_subdir / 'metadata.json'
+                    if metadata_file.exists():
+                        with open(metadata_file) as mf:
+                            title = json.load(mf).get('title')
+                    videos_list[i].update({
+                        'status': 'completed',
+                        'percentage': 100,
+                        'title': title,
+                        'file_id': file_id,
+                    })
+                    batch_progress[batch_id]['completed'] += 1
+                    continue
+
+            # Download with both the standard and batch progress hooks
+            batch_hook = BatchProgressHook(batch_id, i)
+            video_file, video_info = await download_video(url, file_id, extra_hook=batch_hook)
+
+            videos_list[i].update({
+                'status': 'completed',
+                'percentage': 100,
+                'title': video_info.title,
+                'file_id': file_id,
+            })
+            batch_progress[batch_id]['completed'] += 1
+
+        except Exception as e:
+            videos_list[i].update({
+                'status': 'error',
+                'error': str(e),
+            })
+            batch_progress[batch_id]['failed'] += 1
+
+    # Pack all successfully downloaded videos into a zip
+    try:
+        zip_path = cache_batch_dir / 'videos.zip'
+        seen_names: set[str] = set()
+        with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zf:
+            for video_entry in batch_progress[batch_id]['videos']:
+                if video_entry.get('status') != 'completed':
+                    continue
+                fid = video_entry.get('file_id', '')
+                if not fid:
+                    continue
+                video_subdir = CACHE_DIR / fid
+                if not video_subdir.exists():
+                    continue
+                video_files = [f for f in video_subdir.glob('*')
+                               if f.suffix.lower() in ['.mp4', '.webm', '.mkv', '.avi', '.mov', '.m4v']]
+                if not video_files:
+                    continue
+                safe_name = sanitize_filename(video_files[0].name)
+                # Deduplicate names inside the archive
+                base_name = safe_name
+                counter = 1
+                while safe_name in seen_names:
+                    stem = Path(base_name).stem
+                    suffix = Path(base_name).suffix
+                    safe_name = f"{stem}_{counter}{suffix}"
+                    counter += 1
+                seen_names.add(safe_name)
+                zf.write(video_files[0], safe_name)
+
+        batch_progress[batch_id]['status'] = 'completed'
+        batch_progress[batch_id]['zip_ready'] = True
+    except Exception as e:
+        batch_progress[batch_id]['status'] = 'error'
+        batch_progress[batch_id]['error'] = f"Failed to create zip: {str(e)}"
+
+
+@app.get("/api/batch-progress/{batch_id}")
+async def get_batch_progress(batch_id: str):
+    """Get batch download progress"""
+    safe_id = validate_batch_id(batch_id)
+    if safe_id not in batch_progress:
+        raise HTTPException(status_code=404, detail="Batch download not found")
+    return batch_progress[safe_id]
+
+
+@app.get("/api/batch-file/{batch_id}")
+async def serve_batch_zip(batch_id: str):
+    """Serve the completed batch zip file"""
+    safe_id = validate_batch_id(batch_id)
+    if safe_id not in batch_progress:
+        raise HTTPException(status_code=404, detail="Batch download not found")
+    if not batch_progress[safe_id].get('zip_ready'):
+        raise HTTPException(status_code=202, detail="Zip file not ready yet")
+    zip_path = CACHE_DIR / f"batch_{safe_id}" / 'videos.zip'
+    if not zip_path.exists():
+        raise HTTPException(status_code=404, detail="Zip file not found")
+    return FileResponse(path=zip_path, filename='videos.zip', media_type='application/zip')
+
 
 # Catch-all route for Vue.js routing (must be last)
 @app.get("/{full_path:path}")

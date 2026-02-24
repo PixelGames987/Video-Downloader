@@ -13,8 +13,24 @@
 
       <!-- Main Content -->
       <div class="max-w-2xl mx-auto">
-        <!-- URL Input Card -->
+
+        <!-- Mode Toggle -->
         <div class="card mb-8">
+          <div class="flex gap-2">
+            <button
+              @click="setMode('single')"
+              :class="mode === 'single' ? 'btn btn-primary' : 'btn btn-secondary'"
+            >Single Video</button>
+            <button
+              @click="setMode('batch')"
+              :class="mode === 'batch' ? 'btn btn-primary' : 'btn btn-secondary'"
+            >Batch Download</button>
+          </div>
+        </div>
+
+        <!-- ===== SINGLE MODE ===== -->
+        <!-- URL Input Card -->
+        <div v-if="mode === 'single'" class="card mb-8">
           <h2 class="text-2xl font-semibold text-gray-800 mb-6">
             Enter Video URL
           </h2>
@@ -47,7 +63,7 @@
         </div>
 
         <!-- Video Info Card -->
-        <div v-if="videoInfo" class="card mb-8">
+        <div v-if="mode === 'single' && videoInfo" class="card mb-8">
           <h3 class="text-xl font-semibold text-gray-800 mb-4">Video Information</h3>
           
           <div class="space-y-4">
@@ -94,7 +110,7 @@
         </div>
 
         <!-- Download Progress Card -->
-        <div v-if="downloading && downloadProgress" class="card mb-8">
+        <div v-if="mode === 'single' && downloading && downloadProgress" class="card mb-8">
           <h3 class="text-xl font-semibold text-gray-800 mb-4">Download Progress</h3>
           
           <!-- Progress Bar -->
@@ -125,7 +141,7 @@
         </div>
 
         <!-- Download Success Card -->
-        <div v-if="downloadResult && downloadResult.status === 'success'" class="card mb-8 border-l-4 border-green-500">
+        <div v-if="mode === 'single' && downloadResult && downloadResult.status === 'success'" class="card mb-8 border-l-4 border-green-500">
           <div class="flex items-start gap-4">
             <CheckCircleIcon class="w-8 h-8 text-green-500 mt-1" />
             <div class="flex-1">
@@ -155,7 +171,155 @@
           </div>
         </div>
 
-        <!-- Error Message -->
+        <!-- ===== BATCH MODE ===== -->
+        <!-- Batch URL Input Card -->
+        <div v-if="mode === 'batch'" class="card mb-8">
+          <div class="flex items-start justify-between mb-2">
+            <h2 class="text-2xl font-semibold text-gray-800">Batch Download</h2>
+            <button
+              @click="toggleBatchEntryMode"
+              :disabled="batchLoading"
+              class="btn btn-secondary text-sm"
+            >{{ batchEntryMode === 'fields' ? 'Switch to Text Mode' : 'Switch to Fields Mode' }}</button>
+          </div>
+          <p class="text-gray-500 text-sm mb-6">Enter up to 20 video URLs from any platform. They will be packed into a ZIP file.</p>
+
+          <!-- Fields entry mode: one input per URL -->
+          <div v-if="batchEntryMode === 'fields'" class="space-y-2">
+            <div
+              v-for="(url, idx) in batchUrls"
+              :key="idx"
+              class="flex gap-2"
+            >
+              <input
+                v-model="batchUrls[idx]"
+                type="url"
+                :placeholder="`Video URL ${idx + 1}`"
+                class="input flex-1"
+                :disabled="batchLoading"
+              />
+              <button
+                @click="removeBatchUrl(idx)"
+                :disabled="batchLoading"
+                class="btn btn-secondary px-3 flex-shrink-0"
+                title="Remove"
+              >✕</button>
+            </div>
+            <div class="flex items-center gap-4 mt-4">
+              <button
+                @click="addBatchUrl"
+                :disabled="batchLoading || batchUrls.length >= 20"
+                class="btn btn-secondary text-sm"
+              >+ Add URL</button>
+              <span class="text-sm text-gray-500">{{ batchUrls.filter(u => u.trim()).length }} / 20 URLs</span>
+            </div>
+          </div>
+
+          <!-- Text entry mode: textarea, one URL per line -->
+          <div v-else>
+            <textarea
+              v-model="batchUrlsText"
+              :disabled="batchLoading"
+              placeholder="Paste one video URL per line (max 20)"
+              class="input w-full font-mono text-sm"
+              rows="8"
+            ></textarea>
+            <p class="text-sm mt-2" :class="batchTextUrlCount > 20 ? 'text-red-500' : 'text-gray-500'">
+              {{ batchTextUrlCount }} / 20 URLs{{ batchTextUrlCount > 20 ? ' — exceeds limit, only first 20 will be used' : '' }}
+            </p>
+          </div>
+
+          <div class="mt-6 pt-4 border-t border-gray-200">
+            <button
+              @click="startBatchDownload"
+              :disabled="batchLoading || batchEffectiveUrlCount === 0"
+              class="btn btn-primary flex items-center gap-2"
+            >
+              <ArrowDownTrayIcon class="w-5 h-5" v-if="!batchLoading" />
+              <div class="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" v-else></div>
+              {{ batchLoading ? 'Starting download...' : 'Download All' }}
+            </button>
+          </div>
+        </div>
+
+        <!-- Batch Progress Card -->
+        <div v-if="mode === 'batch' && batchData" class="card mb-8">
+          <h3 class="text-xl font-semibold text-gray-800 mb-1">Batch Download Progress</h3>
+          <p class="text-sm text-gray-500 mb-4">
+            {{ batchData.completed }} completed
+            <span v-if="batchData.failed > 0" class="text-red-500">, {{ batchData.failed }} failed</span>
+            / {{ batchData.total }} total
+          </p>
+
+          <!-- Overall progress bar -->
+          <div class="mb-6">
+            <div class="flex justify-between text-sm text-gray-600 mb-1">
+              <span>{{ batchData.status === 'completed' ? 'All done' : 'Downloading...' }}</span>
+              <span>{{ batchOverallPercent }}%</span>
+            </div>
+            <div class="w-full bg-gray-200 rounded-full h-3">
+              <div
+                class="bg-blue-600 h-3 rounded-full transition-all duration-300"
+                :style="{ width: batchOverallPercent + '%' }"
+              ></div>
+            </div>
+          </div>
+
+          <!-- Per-video status list -->
+          <div class="space-y-2">
+            <div
+              v-for="(video, idx) in batchData.videos"
+              :key="idx"
+              class="p-3 bg-gray-50 rounded-lg flex items-start gap-3"
+            >
+              <!-- Status icon -->
+              <CheckCircleIcon v-if="video.status === 'completed'" class="w-5 h-5 text-green-500 mt-0.5 flex-shrink-0" />
+              <ExclamationTriangleIcon v-else-if="video.status === 'error'" class="w-5 h-5 text-red-500 mt-0.5 flex-shrink-0" />
+              <div v-else-if="video.status === 'downloading'" class="w-5 h-5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mt-0.5 flex-shrink-0"></div>
+              <div v-else class="w-5 h-5 rounded-full border-2 border-gray-300 mt-0.5 flex-shrink-0"></div>
+
+              <div class="flex-1 min-w-0">
+                <p class="text-sm font-medium text-gray-700 truncate">
+                  {{ video.title || truncateUrl(video.url) }}
+                </p>
+                <!-- Error -->
+                <p v-if="video.status === 'error'" class="text-xs text-red-500 mt-0.5">{{ video.error }}</p>
+                <!-- Download progress bar -->
+                <div v-else-if="video.status === 'downloading'" class="mt-1">
+                  <div class="w-full bg-gray-200 rounded-full h-1.5">
+                    <div
+                      class="bg-blue-500 h-1.5 rounded-full transition-all duration-300"
+                      :style="{ width: (video.percentage || 0) + '%' }"
+                    ></div>
+                  </div>
+                  <span class="text-xs text-gray-500">{{ Math.round(video.percentage || 0) }}%</span>
+                </div>
+                <p v-else-if="video.status === 'completed'" class="text-xs text-green-600 mt-0.5">Complete</p>
+                <p v-else class="text-xs text-gray-400 mt-0.5">Pending</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Download ZIP / Reset -->
+          <div v-if="batchData.zip_ready" class="mt-6 pt-4 border-t border-gray-200">
+            <div class="flex flex-wrap gap-3">
+              <a
+                :href="`${apiBaseUrl}/api/batch-file/${batchId}`"
+                download
+                class="btn btn-primary flex items-center gap-2"
+              >
+                <ArrowDownTrayIcon class="w-5 h-5" />
+                Download ZIP
+              </a>
+              <button @click="resetBatch" class="btn btn-secondary">Reset Download List</button>
+            </div>
+            <p v-if="batchData.failed > 0" class="text-sm text-amber-600 mt-3">
+              Note: {{ batchData.failed }} video(s) failed and were not included in the ZIP.
+            </p>
+          </div>
+        </div>
+
+        <!-- Error Message (both modes) -->
         <div v-if="error" class="card mb-8 border-l-4 border-red-500">
           <div class="flex items-start gap-4">
             <ExclamationTriangleIcon class="w-8 h-8 text-red-500 mt-1" />
@@ -189,6 +353,10 @@ export default {
   },
   data() {
     return {
+      // Mode: 'single' | 'batch'
+      mode: 'single',
+
+      // Single-video state
       videoUrl: '',
       loading: false,
       downloading: false,
@@ -197,16 +365,59 @@ export default {
       downloadProgress: null,
       error: null,
       apiBaseUrl: process.env.VUE_APP_API_URL || '',
-      progressInterval: null
+      progressInterval: null,
+
+      // Batch state
+      batchUrls: [''],
+      batchUrlsText: '',
+      batchEntryMode: 'fields', // 'fields' | 'text'
+      batchLoading: false,
+      batchId: null,
+      batchData: null,
+      batchInterval: null,
+    }
+  },
+  computed: {
+    batchOverallPercent() {
+      if (!this.batchData) return 0
+      const { total, completed, failed, videos } = this.batchData
+      if (!total) return 0
+      const finished = completed + failed
+      const currentVideo = (videos || []).find(v => v.status === 'downloading')
+      const partial = currentVideo ? (currentVideo.percentage || 0) / 100 : 0
+      return Math.min(100, Math.round(((finished + partial) / total) * 100))
+    },
+    batchTextUrlCount() {
+      return this.batchUrlsText.split('\n').map(l => l.trim()).filter(l => l !== '').length
+    },
+    batchEffectiveUrlCount() {
+      if (this.batchEntryMode === 'fields') {
+        return this.batchUrls.filter(u => u.trim()).length
+      }
+      return Math.min(this.batchTextUrlCount, 20)
     }
   },
   methods: {
+    setMode(mode) {
+      this.mode = mode
+      this.error = null
+    },
+
+    // ---- Single video methods ----
     async getVideoInfo() {
       if (!this.videoUrl) return
 
       this.loading = true
       this.error = null
       this.videoInfo = null
+      // Hide any previous download progress/result (fix #3)
+      this.downloadProgress = null
+      this.downloadResult = null
+      this.downloading = false
+      if (this.progressInterval) {
+        clearInterval(this.progressInterval)
+        this.progressInterval = null
+      }
 
       try {
         const response = await axios.post(`${this.apiBaseUrl}/api/info`, {
@@ -241,11 +452,9 @@ export default {
 
         if (response.data.status === 'success') {
           if (response.data.message === 'Video retrieved from cache') {
-            // Cached video - show result immediately
             this.downloadResult = response.data
             this.videoInfo = response.data.info
           } else {
-            // New download - start progress monitoring
             this.downloading = true
             this.downloadProgress = { status: 'starting', percentage: 0 }
             this.startProgressMonitoring(response.data.file_id)
@@ -267,16 +476,13 @@ export default {
           this.downloadProgress = response.data
 
           if (response.data.status === 'completed' || response.data.status === 'finished') {
-            // Get the final result with video info
             try {
               const resultResponse = await axios.get(`${this.apiBaseUrl}/api/result/${fileId}`)
               this.downloadResult = resultResponse.data
               this.videoInfo = resultResponse.data.info
             } catch (resultErr) {
-              // Fallback if result endpoint fails
               this.downloadResult = { status: 'success', message: 'Download completed', file_id: fileId }
             }
-            
             this.downloading = false
             clearInterval(this.progressInterval)
             this.downloadProgress = { status: 'completed', percentage: 100 }
@@ -286,12 +492,11 @@ export default {
             this.error = response.data.error || 'Download failed'
           }
         } catch (err) {
-          // If progress endpoint fails, stop monitoring
           clearInterval(this.progressInterval)
           this.downloading = false
           this.error = 'Progress monitoring failed'
         }
-      }, 1000) // Check every second
+      }, 1000)
     },
 
     downloadAnother() {
@@ -312,6 +517,106 @@ export default {
       return 'Download'
     },
 
+    toggleBatchEntryMode() {
+      if (this.batchEntryMode === 'fields') {
+        // Carry existing field values into the textarea
+        const existing = this.batchUrls.filter(u => u.trim()).join('\n')
+        if (existing) this.batchUrlsText = existing
+        this.batchEntryMode = 'text'
+      } else {
+        // Carry textarea lines back into fields
+        const lines = this.batchUrlsText.split('\n').map(l => l.trim()).filter(l => l !== '').slice(0, 20)
+        this.batchUrls = lines.length ? lines : ['']
+        this.batchEntryMode = 'fields'
+      }
+    },
+
+    // ---- Batch methods ----
+    addBatchUrl() {
+      if (this.batchUrls.length < 20) {
+        this.batchUrls.push('')
+      }
+    },
+
+    removeBatchUrl(idx) {
+      if (this.batchUrls.length > 1) {
+        this.batchUrls.splice(idx, 1)
+      } else {
+        this.batchUrls = ['']
+      }
+    },
+
+    async startBatchDownload() {
+      let validUrls
+      if (this.batchEntryMode === 'fields') {
+        validUrls = this.batchUrls.map(u => u.trim()).filter(u => u !== '')
+      } else {
+        validUrls = this.batchUrlsText.split('\n').map(l => l.trim()).filter(l => l !== '').slice(0, 20)
+      }
+      if (validUrls.length === 0) return
+
+      this.batchLoading = true
+      this.batchData = null
+      this.batchId = null
+      this.error = null
+
+      try {
+        const response = await axios.post(`${this.apiBaseUrl}/api/batch-download`, {
+          urls: validUrls
+        })
+        if (response.data.status === 'success') {
+          this.batchId = response.data.batch_id
+          this.startBatchMonitoring(this.batchId)
+        }
+      } catch (err) {
+        this.error = this.getErrorMessage(err)
+      } finally {
+        this.batchLoading = false
+      }
+    },
+
+    startBatchMonitoring(batchId) {
+      this.batchInterval = setInterval(async () => {
+        try {
+          const response = await axios.get(`${this.apiBaseUrl}/api/batch-progress/${batchId}`)
+          this.batchData = response.data
+          if (response.data.status === 'completed' || response.data.status === 'error') {
+            clearInterval(this.batchInterval)
+            this.batchInterval = null
+          }
+        } catch (err) {
+          clearInterval(this.batchInterval)
+          this.batchInterval = null
+          this.error = 'Batch progress monitoring failed'
+        }
+      }, 1000)
+    },
+
+    resetBatch() {
+      this.batchUrls = ['']
+      this.batchUrlsText = ''
+      this.batchId = null
+      this.batchData = null
+      this.batchLoading = false
+      this.error = null
+      if (this.batchInterval) {
+        clearInterval(this.batchInterval)
+        this.batchInterval = null
+      }
+    },
+
+    truncateUrl(url) {
+      if (!url) return 'Unknown URL'
+      try {
+        const u = new URL(url)
+        const path = u.pathname.length > 20 ? u.pathname.substring(0, 20) + '...' : u.pathname
+        return u.hostname + path
+      } catch {
+        return url.length > 50 ? url.substring(0, 47) + '...' : url
+      }
+    },
+
+    // ---- Shared helpers ----
     getErrorMessage(err) {
       if (err.response?.data?.detail) {
         return err.response.data.detail
@@ -381,6 +686,9 @@ export default {
   beforeUnmount() {
     if (this.progressInterval) {
       clearInterval(this.progressInterval)
+    }
+    if (this.batchInterval) {
+      clearInterval(this.batchInterval)
     }
   }
 }

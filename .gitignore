@@ -30,3 +30,5 @@ Thumbs.db
 
 # Docker
 .dockerignore
+
+package-lock.json
