@@ -1,8 +1,0 @@
-fastapi==0.104.1
-uvicorn[standard]==0.24.0
-yt-dlp>=2024.12.13
-python-multipart==0.0.6
-slowapi==0.1.9
-redis==5.0.1
-aiofiles==23.2.1
-python-magic==0.4.27
