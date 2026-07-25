@@ -1,12 +1,20 @@
 <template>
-  <div class="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100">
+  <div class="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800 transition-colors duration-200">
     <div class="container mx-auto px-4 py-8">
       <!-- Header -->
-      <header class="text-center mb-12">
-        <h1 class="text-4xl font-bold text-gray-800 mb-4">
-          <span class="text-blue-600">Video</span> Downloader
+      <header class="text-center mb-12 relative">
+        <button
+          @click="toggleDarkMode"
+          class="absolute top-0 right-0 btn btn-secondary p-2"
+          :title="isDark ? 'Switch to light mode' : 'Switch to dark mode'"
+        >
+          <SunIcon v-if="isDark" class="w-5 h-5" />
+          <MoonIcon v-else class="w-5 h-5" />
+        </button>
+        <h1 class="text-4xl font-bold text-gray-800 dark:text-gray-100 mb-4">
+          <span class="text-blue-600 dark:text-blue-400">Video</span> Downloader
         </h1>
-        <p class="text-gray-600 text-lg">
+        <p class="text-gray-600 dark:text-gray-400 text-lg">
           Download videos in H.264 at 1080p for free without an account
         </p>
       </header>
@@ -31,7 +39,7 @@
         <!-- ===== SINGLE MODE ===== -->
         <!-- URL Input Card -->
         <div v-if="mode === 'single'" class="card mb-8">
-          <h2 class="text-2xl font-semibold text-gray-800 mb-6">
+          <h2 class="text-2xl font-semibold text-gray-800 dark:text-gray-100 mb-6">
             Enter Video URL
           </h2>
           
@@ -64,28 +72,28 @@
 
         <!-- Video Info Card -->
         <div v-if="mode === 'single' && videoInfo" class="card mb-8">
-          <h3 class="text-xl font-semibold text-gray-800 mb-4">Video Information</h3>
+          <h3 class="text-xl font-semibold text-gray-800 dark:text-gray-100 mb-4">Video Information</h3>
           
           <div class="space-y-4">
             <div>
-              <h4 class="font-medium text-gray-700 mb-2">Title</h4>
-              <p class="text-gray-600">{{ videoInfo.title }}</p>
+              <h4 class="font-medium text-gray-700 dark:text-gray-300 mb-2">Title</h4>
+              <p class="text-gray-600 dark:text-gray-400">{{ videoInfo.title }}</p>
             </div>
             
             <div v-if="videoInfo.duration" class="grid grid-cols-2 gap-4">
               <div>
-                <h4 class="font-medium text-gray-700 mb-2">Duration</h4>
-                <p class="text-gray-600">{{ formatDuration(videoInfo.duration) }}</p>
+                <h4 class="font-medium text-gray-700 dark:text-gray-300 mb-2">Duration</h4>
+                <p class="text-gray-600 dark:text-gray-400">{{ formatDuration(videoInfo.duration) }}</p>
               </div>
               
               <div v-if="videoInfo.file_size">
-                <h4 class="font-medium text-gray-700 mb-2">File Size</h4>
-                <p class="text-gray-600">{{ formatFileSize(videoInfo.file_size) }}</p>
+                <h4 class="font-medium text-gray-700 dark:text-gray-300 mb-2">File Size</h4>
+                <p class="text-gray-600 dark:text-gray-400">{{ formatFileSize(videoInfo.file_size) }}</p>
               </div>
             </div>
 
             <div v-if="videoInfo.thumbnail" class="mt-4">
-              <h4 class="font-medium text-gray-700 mb-2">Preview</h4>
+              <h4 class="font-medium text-gray-700 dark:text-gray-300 mb-2">Preview</h4>
               <img 
                 :src="videoInfo.thumbnail" 
                 :alt="videoInfo.title"
@@ -95,7 +103,7 @@
             </div>
 
             <!-- Download Button -->
-            <div class="mt-6 pt-4 border-t border-gray-200">
+            <div class="mt-6 pt-4 border-t border-gray-200 dark:border-gray-700">
               <button
                 @click="handleSubmit"
                 :disabled="downloading || loading"
@@ -111,15 +119,15 @@
 
         <!-- Download Progress Card -->
         <div v-if="mode === 'single' && downloading && downloadProgress" class="card mb-8">
-          <h3 class="text-xl font-semibold text-gray-800 mb-4">Download Progress</h3>
+          <h3 class="text-xl font-semibold text-gray-800 dark:text-gray-100 mb-4">Download Progress</h3>
           
           <!-- Progress Bar -->
           <div class="mb-4">
-            <div class="flex justify-between text-sm text-gray-600 mb-2">
+            <div class="flex justify-between text-sm text-gray-600 dark:text-gray-400 mb-2">
               <span>{{ downloadProgress.status === 'downloading' ? 'Downloading...' : 'Processing...' }}</span>
               <span>{{ Math.round(downloadProgress.percentage || 0) }}%</span>
             </div>
-            <div class="w-full bg-gray-200 rounded-full h-3">
+            <div class="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-3">
               <div 
                 class="bg-blue-600 h-3 rounded-full transition-all duration-300" 
                 :style="{ width: (downloadProgress.percentage || 0) + '%' }"
@@ -128,7 +136,7 @@
           </div>
 
           <!-- Progress Details -->
-          <div v-if="downloadProgress.status === 'downloading'" class="grid grid-cols-2 gap-4 text-sm text-gray-600">
+          <div v-if="downloadProgress.status === 'downloading'" class="grid grid-cols-2 gap-4 text-sm text-gray-600 dark:text-gray-400">
             <div>
               <span class="font-medium">Speed:</span>
               {{ formatSpeed(downloadProgress.speed) }}
@@ -145,10 +153,10 @@
           <div class="flex items-start gap-4">
             <CheckCircleIcon class="w-8 h-8 text-green-500 mt-1" />
             <div class="flex-1">
-              <h3 class="text-xl font-semibold text-gray-800 mb-2">
+              <h3 class="text-xl font-semibold text-gray-800 dark:text-gray-100 mb-2">
                 Download Complete!
               </h3>
-              <p class="text-gray-600 mb-4">{{ downloadResult.message }}</p>
+              <p class="text-gray-600 dark:text-gray-400 mb-4">{{ downloadResult.message }}</p>
               
               <div class="flex gap-4">
                 <a
@@ -175,14 +183,14 @@
         <!-- Batch URL Input Card -->
         <div v-if="mode === 'batch'" class="card mb-8">
           <div class="flex items-start justify-between mb-2">
-            <h2 class="text-2xl font-semibold text-gray-800">Batch Download</h2>
+            <h2 class="text-2xl font-semibold text-gray-800 dark:text-gray-100">Batch Download</h2>
             <button
               @click="toggleBatchEntryMode"
               :disabled="batchLoading"
               class="btn btn-secondary text-sm"
             >{{ batchEntryMode === 'fields' ? 'Switch to Text Mode' : 'Switch to Fields Mode' }}</button>
           </div>
-          <p class="text-gray-500 text-sm mb-6">Enter up to 20 video URLs from any platform. They will be packed into a ZIP file.</p>
+          <p class="text-gray-500 dark:text-gray-400 text-sm mb-6">Enter up to 20 video URLs from any platform. They will be packed into a ZIP file.</p>
 
           <!-- Fields entry mode: one input per URL -->
           <div v-if="batchEntryMode === 'fields'" class="space-y-2">
@@ -203,7 +211,7 @@
                 :disabled="batchLoading"
                 class="btn btn-secondary px-3 flex-shrink-0"
                 title="Remove"
-              >✕</button>
+              >&#10005;</button>
             </div>
             <div class="flex items-center gap-4 mt-4">
               <button
@@ -211,7 +219,7 @@
                 :disabled="batchLoading || batchUrls.length >= 20"
                 class="btn btn-secondary text-sm"
               >+ Add URL</button>
-              <span class="text-sm text-gray-500">{{ batchUrls.filter(u => u.trim()).length }} / 20 URLs</span>
+              <span class="text-sm text-gray-500 dark:text-gray-400">{{ batchUrls.filter(u => u.trim()).length }} / 20 URLs</span>
             </div>
           </div>
 
@@ -224,12 +232,12 @@
               class="input w-full font-mono text-sm"
               rows="8"
             ></textarea>
-            <p class="text-sm mt-2" :class="batchTextUrlCount > 20 ? 'text-red-500' : 'text-gray-500'">
-              {{ batchTextUrlCount }} / 20 URLs{{ batchTextUrlCount > 20 ? ' — exceeds limit, only first 20 will be used' : '' }}
+            <p class="text-sm mt-2" :class="batchTextUrlCount > 20 ? 'text-red-500' : 'text-gray-500 dark:text-gray-400'">
+              {{ batchTextUrlCount }} / 20 URLs{{ batchTextUrlCount > 20 ? ' - exceeds limit, only first 20 will be used' : '' }}
             </p>
           </div>
 
-          <div class="mt-6 pt-4 border-t border-gray-200">
+          <div class="mt-6 pt-4 border-t border-gray-200 dark:border-gray-700">
             <button
               @click="startBatchDownload"
               :disabled="batchLoading || batchEffectiveUrlCount === 0"
@@ -244,8 +252,8 @@
 
         <!-- Batch Progress Card -->
         <div v-if="mode === 'batch' && batchData" class="card mb-8">
-          <h3 class="text-xl font-semibold text-gray-800 mb-1">Batch Download Progress</h3>
-          <p class="text-sm text-gray-500 mb-4">
+          <h3 class="text-xl font-semibold text-gray-800 dark:text-gray-100 mb-1">Batch Download Progress</h3>
+          <p class="text-sm text-gray-500 dark:text-gray-400 mb-4">
             {{ batchData.completed }} completed
             <span v-if="batchData.failed > 0" class="text-red-500">, {{ batchData.failed }} failed</span>
             / {{ batchData.total }} total
@@ -253,11 +261,11 @@
 
           <!-- Overall progress bar -->
           <div class="mb-6">
-            <div class="flex justify-between text-sm text-gray-600 mb-1">
+            <div class="flex justify-between text-sm text-gray-600 dark:text-gray-400 mb-1">
               <span>{{ batchData.status === 'completed' ? 'All done' : 'Downloading...' }}</span>
               <span>{{ batchOverallPercent }}%</span>
             </div>
-            <div class="w-full bg-gray-200 rounded-full h-3">
+            <div class="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-3">
               <div
                 class="bg-blue-600 h-3 rounded-full transition-all duration-300"
                 :style="{ width: batchOverallPercent + '%' }"
@@ -270,38 +278,38 @@
             <div
               v-for="(video, idx) in batchData.videos"
               :key="idx"
-              class="p-3 bg-gray-50 rounded-lg flex items-start gap-3"
+              class="p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg flex items-start gap-3"
             >
               <!-- Status icon -->
               <CheckCircleIcon v-if="video.status === 'completed'" class="w-5 h-5 text-green-500 mt-0.5 flex-shrink-0" />
               <ExclamationTriangleIcon v-else-if="video.status === 'error'" class="w-5 h-5 text-red-500 mt-0.5 flex-shrink-0" />
               <div v-else-if="video.status === 'downloading'" class="w-5 h-5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mt-0.5 flex-shrink-0"></div>
-              <div v-else class="w-5 h-5 rounded-full border-2 border-gray-300 mt-0.5 flex-shrink-0"></div>
+              <div v-else class="w-5 h-5 rounded-full border-2 border-gray-300 dark:border-gray-500 mt-0.5 flex-shrink-0"></div>
 
               <div class="flex-1 min-w-0">
-                <p class="text-sm font-medium text-gray-700 truncate">
+                <p class="text-sm font-medium text-gray-700 dark:text-gray-300 truncate">
                   {{ video.title || truncateUrl(video.url) }}
                 </p>
                 <!-- Error -->
                 <p v-if="video.status === 'error'" class="text-xs text-red-500 mt-0.5">{{ video.error }}</p>
                 <!-- Download progress bar -->
                 <div v-else-if="video.status === 'downloading'" class="mt-1">
-                  <div class="w-full bg-gray-200 rounded-full h-1.5">
+                  <div class="w-full bg-gray-200 dark:bg-gray-600 rounded-full h-1.5">
                     <div
                       class="bg-blue-500 h-1.5 rounded-full transition-all duration-300"
                       :style="{ width: (video.percentage || 0) + '%' }"
                     ></div>
                   </div>
-                  <span class="text-xs text-gray-500">{{ Math.round(video.percentage || 0) }}%</span>
+                  <span class="text-xs text-gray-500 dark:text-gray-400">{{ Math.round(video.percentage || 0) }}%</span>
                 </div>
-                <p v-else-if="video.status === 'completed'" class="text-xs text-green-600 mt-0.5">Complete</p>
-                <p v-else class="text-xs text-gray-400 mt-0.5">Pending</p>
+                <p v-else-if="video.status === 'completed'" class="text-xs text-green-600 dark:text-green-400 mt-0.5">Complete</p>
+                <p v-else class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">Pending</p>
               </div>
             </div>
           </div>
 
           <!-- Download ZIP / Reset -->
-          <div v-if="batchData.zip_ready" class="mt-6 pt-4 border-t border-gray-200">
+          <div v-if="batchData.zip_ready" class="mt-6 pt-4 border-t border-gray-200 dark:border-gray-700">
             <div class="flex flex-wrap gap-3">
               <a
                 :href="`${apiBaseUrl}/api/batch-file/${batchId}`"
@@ -313,7 +321,7 @@
               </a>
               <button @click="resetBatch" class="btn btn-secondary">Reset Download List</button>
             </div>
-            <p v-if="batchData.failed > 0" class="text-sm text-amber-600 mt-3">
+            <p v-if="batchData.failed > 0" class="text-sm text-amber-600 dark:text-amber-400 mt-3">
               Note: {{ batchData.failed }} video(s) failed and were not included in the ZIP.
             </p>
           </div>
@@ -324,8 +332,8 @@
           <div class="flex items-start gap-4">
             <ExclamationTriangleIcon class="w-8 h-8 text-red-500 mt-1" />
             <div>
-              <h3 class="text-xl font-semibold text-gray-800 mb-2">Error</h3>
-              <p class="text-gray-600">{{ error }}</p>
+              <h3 class="text-xl font-semibold text-gray-800 dark:text-gray-100 mb-2">Error</h3>
+              <p class="text-gray-600 dark:text-gray-400">{{ error }}</p>
             </div>
           </div>
         </div>
@@ -340,8 +348,25 @@ import {
   ArrowDownTrayIcon,
   CheckCircleIcon,
   ExclamationTriangleIcon,
-  InformationCircleIcon
+  InformationCircleIcon,
+  SunIcon,
+  MoonIcon
 } from '@heroicons/vue/24/outline'
+
+function getCookie(name) {
+  var match = document.cookie.match(new RegExp('(^| )' + name + '=([^;]+)'));
+  return match ? match[2] : null;
+}
+
+function setCookie(name, value, days) {
+  var expires = '';
+  if (days) {
+    var date = new Date();
+    date.setTime(date.getTime() + days * 24 * 60 * 60 * 1000);
+    expires = '; expires=' + date.toUTCString();
+  }
+  document.cookie = name + '=' + value + expires + '; path=/; SameSite=Lax';
+}
 
 export default {
   name: 'Home',
@@ -349,14 +374,14 @@ export default {
     ArrowDownTrayIcon,
     CheckCircleIcon,
     ExclamationTriangleIcon,
-    InformationCircleIcon
+    InformationCircleIcon,
+    SunIcon,
+    MoonIcon
   },
   data() {
     return {
-      // Mode: 'single' | 'batch'
+      isDark: false,
       mode: 'single',
-
-      // Single-video state
       videoUrl: '',
       loading: false,
       downloading: false,
@@ -366,16 +391,23 @@ export default {
       error: null,
       apiBaseUrl: process.env.VUE_APP_API_URL || '',
       progressInterval: null,
-
-      // Batch state
       batchUrls: [''],
       batchUrlsText: '',
-      batchEntryMode: 'fields', // 'fields' | 'text'
+      batchEntryMode: 'fields',
       batchLoading: false,
       batchId: null,
       batchData: null,
       batchInterval: null,
     }
+  },
+  created() {
+    var cookie = getCookie('theme');
+    if (cookie) {
+      this.isDark = cookie === 'dark';
+    } else {
+      this.isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    }
+    document.documentElement.classList.toggle('dark', this.isDark);
   },
   computed: {
     batchOverallPercent() {
@@ -395,19 +427,23 @@ export default {
     }
   },
   methods: {
+    toggleDarkMode() {
+      this.isDark = !this.isDark;
+      document.documentElement.classList.toggle('dark', this.isDark);
+      setCookie('theme', this.isDark ? 'dark' : 'light', 365);
+    },
+
     setMode(mode) {
       this.mode = mode
       this.error = null
     },
 
-    // ---- Single video methods ----
     async getVideoInfo() {
       if (!this.videoUrl) return
 
       this.loading = true
       this.error = null
       this.videoInfo = null
-      // Hide any previous download progress/result (fix #3)
       this.downloadProgress = null
       this.downloadResult = null
       this.downloading = false
@@ -516,19 +552,16 @@ export default {
 
     toggleBatchEntryMode() {
       if (this.batchEntryMode === 'fields') {
-        // Carry existing field values into the textarea
         const existing = this.batchUrls.filter(u => u.trim()).join('\n')
         if (existing) this.batchUrlsText = existing
         this.batchEntryMode = 'text'
       } else {
-        // Carry textarea lines back into fields
         const lines = this.batchUrlsText.split('\n').map(l => l.trim()).filter(l => l !== '').slice(0, 20)
         this.batchUrls = lines.length ? lines : ['']
         this.batchEntryMode = 'fields'
       }
     },
 
-    // ---- Batch methods ----
     addBatchUrl() {
       if (this.batchUrls.length < 20) {
         this.batchUrls.push('')
@@ -574,7 +607,6 @@ export default {
 
     startBatchMonitoring(batchId) {
       this.batchInterval = setInterval(async () => {
-        // If reset was called while this request was in-flight, discard the result
         if (this.batchId !== batchId) return
         try {
           const response = await axios.get(`${this.apiBaseUrl}/api/batch-progress/${batchId}`)
@@ -617,7 +649,6 @@ export default {
       }
     },
 
-    // ---- Shared helpers ----
     getErrorMessage(err) {
       if (err.response?.data?.detail) {
         return err.response.data.detail
